@@ -11,6 +11,9 @@
 
 ## 安装
 
+> 兼容性：2.3.x 面向 DSH 0.4.x（`engines.dsh: ^0.4.0-rc.2`）；DSH 0.2.x 请使用 2.2.x。
+> 本地源码升级后，可在 DSH 插件管理器里添加本目录（或 `dsh plugin --profile <profile> add <本目录>`）。
+
 在 DSH 的插件管理器里搜索 `dsh-thesis`即可装上
 
 从源码装：

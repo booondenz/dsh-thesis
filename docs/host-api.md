@@ -1,14 +1,15 @@
 # DSH 第三方插件宿主 API 参考
 
 > **版本与兼容**：本文的签名摘自已安装产物，最初对着 **dsh 0.1.5-rc.1** 记录；
-> 已用 **dsh 0.2.0-rc.2** 与 **dsh 0.2.2-rc.5**（桌面版）分别核对本插件实际用到的每一处
-> （`defineTool` 的 DSL、`ctx.tools.register`、`ctx.fs.writeText` 的第 5 参 `sandboxPolicy`、
-> `agent/pre-step` 与 `tools/pre-execute` 的 waterfall、`ctx.skills.registerProvider`、
-> `ctx.shell` / `ctx.sandboxPolicy`，以及自动驾驶用到的 `ctx.userQuestions` / `ctx.goals` /
-> 委派深度，见 §6.4），两次结论都是契约未变。
-> **唯一真正会挡住装载的不是 API，而是 manifest 的 peer range**——见 §7.7。
+> 已用 **dsh 0.2.0-rc.2**、**dsh 0.2.2-rc.5** 与 **dsh 0.4.0-rc.2**（桌面版）分别核对本插件
+> 实际用到的每一处（`defineTool` 的 DSL、`ctx.tools`、`ctx.fs`、`agent/pre-step` 与
+> `tools/pre-execute` 的 waterfall、`ctx.skills.registerProvider`、`ctx.shell` /
+> `ctx.sandboxPolicy`，以及自动驾驶用到的 `ctx.userQuestions` / `ctx.goals` / 委派深度，见 §6.4）。
+> 0.4.0-rc.2 的破坏性变化已经落实到 2.3.0：`ctx.tools.schemas()` 与单调用 `execute()` 被移除，
+> 文件系统条目/元数据改用 `type`，写入意图用 `kind`，`ctx.shell` 改为 `resolve()` → `execute()` →
+> `result()`。**装载前的兼容性预检先看 `engines.dsh`**——见 §7.7。
 
-只记录契约：签名、类型、事件名、注册与加载规则。签名逐字摘自已安装产物的 `lib/types/**/*.d.ts` 与 `lib/*.js`，
+只记录契约：签名、类型、事件名、注册与加载规则。签名摘自已安装产物的 `lib/**/*.js` 与 `src/**/*.ts`（桌面打包未附 `.d.ts`），
 冲突处已标注。桌面版的安装根在 `resources/app.asar/dsh/node_modules/@deepseek-ai/`——asar 在原生
 `ls` / `cat` 里读不到，要用 `ELECTRON_RUN_AS_NODE=1` 跑 Electron 自带的 Node（见 §7.8）。
 
@@ -158,9 +159,13 @@ type InferArgs<S>  = InferProperties<S, []>
 interface ToolExecutionInput {
   readonly callId: ToolCallId; readonly rootCallId?: ToolCallId; readonly name: string
   readonly arguments: unknown; readonly agent?: Agent          // 无 agent 的组合为 undefined
-  readonly parent?: ToolExecutionToken; readonly signal: AbortSignal
+  readonly parent?: ToolCallParent; readonly signal: AbortSignal
 }
-interface ToolExecution extends ToolExecutionInput { readonly rootCallId: ToolCallId; readonly token: ToolExecutionToken }
+interface ToolCallParent { readonly token: ToolExecutionToken; readonly host: ToolHostTarget | undefined }
+interface ToolExecution extends ToolExecutionInput {
+  readonly rootCallId: ToolCallId; readonly token: ToolExecutionToken
+  readonly definition?: ToolDefinition; readonly host?: ToolHostTarget
+}
 interface ToolRunContext extends ToolExecution {
   deferContext(context: UserMessage): void                     // 结果之后注入的上下文
   concludeTurn(): void                                         // 成功即结束当前轮
@@ -184,14 +189,28 @@ ctx.tools.register(definition: ToolDefinition): () => void              // 返�
 ctx.tools.guard(guard: (exec: Readonly<ToolExecution>) => string | undefined): () => void
 ctx.tools.restrict(filter: { allow?: readonly string[]; deny?: readonly string[] }): () => void
 ctx.tools.get(name: string, scope?: ScopeKey): ToolDefinition | undefined
-ctx.tools.schemas(scope?: ScopeKey): ToolSchema[]
-ctx.tools.execute(exec: ToolExecutionInput): Promise<ToolExecutionResult>
+ctx.tools.getAll(scope?: ScopeKey): readonly ToolDefinition[]
+ctx.tools.execute(input: ToolBatchInput): Promise<ToolBatchResult>
+
+interface ToolBatchInput {
+  readonly calls: readonly ToolCallBlock[]   // arguments 是模型产出的原始 JSON 字符串
+  readonly signal: AbortSignal
+  readonly agent?: Agent; readonly toolStep?: ToolStep
+  readonly log?: { turn: number; step: number }   // 需要 agent
+  readonly maxParallelToolCalls?: number
+}
+interface ToolCallBlock { type: 'tool-call'; id: ToolCallId; name: string; arguments: string }
+interface ToolBatchResult { results: { callId: ToolCallId; result: ToolExecutionResult }[]; additionalContexts: UserMessage[]; concluded: boolean }
 ```
 
 注册强制：同层重名抛错；`run_code` 为 PTC 保留名（注册/遮蔽均抛错）；`output` 必须是带 `render` 函数的对象；
 `output.schema` 必须落在受支持子集内；`timeoutMs` 若是则必须为正有限数。
-流程：`tools/pre-execute` → `ctx.tools.guard()` → `tools/execute` → `tools/post-execute` → `finalizeContent` → `tools/result`。
+流程：`tools/pre-execute`（含审批）→ `ctx.tools.guard()` → `tools/execute` → `tools/post-execute` → `finalizeContent` → `tools/result`。
 `restrict()` 要求 agent 作用域 Context（`agent.ctx`）；空过滤器与未知工具名（含保留名）抛错。
+0.4 中 `ctx.tools` 只是路由：**必须再挂载一个根工具注册表**（`@deepseek-ai/dsh-tool-registry-native`
+的 `tool-registry-native` 行，或 PTC 注册表）才能 `getAll()` / `execute()`；未挂载时抛
+`TOOL_REGISTRY_UNAVAILABLE`。`schemas()` / `definitions()` 与条件注册 `register(tool, { when })`
+均已在 0.3 移除；模型步骤只声明其解析出的根条目。
 
 ### 2.5 最小可运行工具
 
@@ -226,6 +245,7 @@ export function registerTools(ctx: Context, readAll: (cwd: string, rel: string, 
 ```ts
 abstract class FileSystem extends Service {
   get sandboxMode(): SandboxMode | undefined        // 基类/裸本机后端为 undefined（不限制）
+  watch(target: FsTarget, changed: (error?: Error) => void, signal: AbortSignal): Promise<() => Promise<void>>
   abstract resolve(path: string, opts?: { cwd?: string; signal?: AbortSignal }): Promise<FsTarget>
   abstract processPath(target: FsTarget): string
   processPathFromHostPath(hostPath: string): string | undefined
@@ -240,8 +260,17 @@ abstract class FileSystem extends Service {
   abstract listDir(target: FsTarget, signal?: AbortSignal): Promise<FsDirEntry[]>
   abstract writeText(target: FsTarget, content: string, expected?: FsWriteIntent,
                      signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsWriteOutcome>
+  writeBytes(target: FsTarget, data: Uint8Array, expected?: FsWriteIntent,
+             signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsWriteBytesOutcome>
   abstract editText(target: FsTarget, edit: FsEditRequest, expected?: { version: FsVersion },
                     signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsEditOutcome>
+  abstract patchText(target: FsTarget, hunks: readonly PatchHunk[], expected?: { version: FsVersion },
+                     signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsEditOutcome>
+  abstract deleteFile(target: FsTarget, expected?: { version: FsVersion },
+                      signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsDeleteOutcome>
+  abstract moveFile(source: FsTarget, destination: FsTarget,
+                    options: { hunks?: readonly PatchHunk[]; expectedSource?: { version: FsVersion }; expectedDestination?: FsWriteIntent },
+                    signal?: AbortSignal, sandboxPolicy?: SandboxExecutionPolicy): Promise<FsMoveOutcome>
 }
 
 interface FsTarget    { targetKey: FsTargetKey; displayPath: string }   // targetKey 不透明，禁止解析
@@ -255,7 +284,7 @@ interface FsWriteOutcome { operation: 'create' | 'update'; version: FsVersion; b
 interface FsEditOutcome  { version: FsVersion; before: string; after: string }
 type FsErrorCode = 'FS_NOT_FOUND' | 'FS_NOT_DIRECTORY' | 'FS_NOT_TEXT' | 'FS_NOT_REGULAR_FILE' | 'FS_TOO_LARGE'
   | 'FS_PERMISSION_DENIED' | 'FS_SANDBOX_DENIED' | 'FS_IO_ERROR' | 'FS_STALE_VERSION' | 'FS_NOT_OBSERVED'
-  | 'FS_AMBIGUOUS_EDIT' | 'FS_EDIT_NOT_FOUND' | 'FS_ABORTED'
+  | 'FS_AMBIGUOUS_EDIT' | 'FS_EDIT_NOT_FOUND' | 'FS_ABORTED' | 'FS_PATCH_MISMATCH' | 'FS_SAME_TARGET' | 'FS_ALREADY_EXISTS'
 class FsError extends HarnessError { readonly code: FsErrorCode; constructor(message: string, code: FsErrorCode, options?: ErrorOptions) }
 ```
 
@@ -263,9 +292,9 @@ class FsError extends HarnessError { readonly code: FsErrorCode; constructor(mes
 
 - **没有 `exists()`**：存在性 = `await fs.stat(target) !== undefined`（或 `lstat(path)`）。
 - **没有递归列举**：`listDir` 只返回直接子项，按名字稳定排序、不含内容；递归/glob/分页/搜索要自己实现。
-- **没有 delete / rename / copy / watch**：整个 seam 就是上面 13 个原语（README 明写"只有十三个原语"）。
-- **变更只支持文本**：`writeText`/`editText` 遇二进制或非 UTF-8 → `FS_NOT_TEXT`；`readBytes`/`readByteRange` 是原始字节**读**原语，
-  **二进制安全的写入不存在**。
+- **变更原语不止文本**：0.4 有 `writeBytes`、`patchText`、`deleteFile`、`moveFile`（可带补丁）；`watch` 在基类默认拒绝，
+  取决于后端是否实现。没有 `copy`；改名/搬移用 `moveFile`。
+- **文本写入**：`writeText`/`editText` 遇二进制或非 UTF-8 → `FS_NOT_TEXT`；字节读写用 `writeBytes`/`readBytes`/`readByteRange`。
 - **路径解析**：相对路径以 `opts.cwd` 为基准（省略用后端默认基准）。`resolve` 跟随符号链接得到稳定身份 → 同一文件不同路径产生
   同一 `targetKey`；"不跟随最后一跳"用 `lstat(path, { cwd })`。`displayPath` 才是给模型/UI 的路径。
 - **原子性**：写入与编辑都原子；编辑在可选 `expected.version` 下先校验新鲜度再字面匹配
@@ -273,7 +302,7 @@ class FsError extends HarnessError { readonly code: FsErrorCode; constructor(mes
 - **上限**：`readBytes` 超 `maxBytes` → `FS_TOO_LARGE`（不截断）；`readByteRange` 由调用方对 `length` 负责。
 - **无 I/O deadline**；取消只有每原语上的可选 `AbortSignal`。
 
-### 3.2 `fs/*` 策略事件（全部三个）
+### 3.2 `fs/*` 策略事件（全部四个）
 
 ```ts
 // 单槽决策 waterfall：第一个返回值即决策，绝不调用 next()。next() = 无条件写入。
@@ -281,6 +310,9 @@ class FsError extends HarnessError { readonly code: FsErrorCode; constructor(mes
   next: () => FsWriteIntent | undefined | Promise<FsWriteIntent | undefined>): Promise<FsWriteIntent | undefined>
 // 单槽决策 waterfall：next() = 无条件编辑。
 'fs/edit-intent'(target: FsTarget, actor: object | undefined,
+  next: () => { version: FsVersion } | undefined | Promise<{ version: FsVersion } | undefined>): Promise<{ version: FsVersion } | undefined>
+// 单槽决策 waterfall：next() = 无条件删除。
+'fs/delete-intent'(target: FsTarget, actor: object | undefined,
   next: () => { version: FsVersion } | undefined | Promise<{ version: FsVersion } | undefined>): Promise<{ version: FsVersion } | undefined>
 // emit：同步记录；抛错会让工具调用失败，返回的 Promise 不会被 await。
 'fs/observed'(target: FsTarget, observation: FsObservation, actor: object | undefined): void
@@ -429,7 +461,7 @@ bundle 的相对资源基底是 `<name>/` 目录；渲染给模型用 `renderSki
 ```ts
 'agent/pre-step'(
   this: Scoped<Agent>,
-  payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal },
+  payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal; modelSelection: Readonly<ModelSelection> },
   next: () => Promise<PreStepDecision>,
 ): Promise<PreStepDecision>
 
@@ -488,7 +520,11 @@ export function registerPreStep(ctx: Context, buildCard: (cwd: string) => Promis
   next: () => Promise<PreToolDecision>,
 ): Promise<PreToolDecision>
 
-type PreToolDecision = { kind: 'allow' } | { kind: 'deny'; reason: string } | { kind: 'ask'; reason?: string }
+type PreToolDecision =
+  | { kind: 'allow' }
+  | { kind: 'deny'; reason: string; info?: ToolErrorInfo }
+  | { kind: 'cancel' }
+  | { kind: 'ask'; reason?: string; displayReason?: { en: string; [locale: string]: string } }
 ```
 
 `next()` 委托为 allow；缺失审批服务时 `ask` 降级为拒绝；参数**不可改写**（`exec.arguments` 已入日志）。
@@ -523,7 +559,7 @@ export function registerToolGate(ctx: Context): void {
 'agent/created' | 'agent/disposed'({ agent: Agent }): void
 'agent/status'({ agent: Agent; status: 'idle' | 'running' }): void
 'agent/request'({ agent; turn; step; signal }, next: () => Promise<LlmCallConfig>): Promise<LlmCallConfig>
-'agent/request-error'({ agent; turn; step; provider; failure; retryPolicy; signal }, next: () => Promise<RequestErrorAction>): Promise<RequestErrorAction>
+'agent/request-finish'(payload: { agent; turn; step; attemptId; config; reason; usage?; startTime; endTime; retryPolicy; signal }, next: () => Promise<RequestFinishAction>): Promise<RequestFinishAction>
 'agent/error'({ agent: Agent; turn: number; step: number; error: unknown }): void
 'commands/change'(): void;  'skills/change'(): void
 
@@ -544,7 +580,7 @@ type PostToolDecision =
 
 ```ts
 // 1) pre-step 的 payload 带 agent 本身（不只是 messages）
-'agent/pre-step'(payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal }): ...
+'agent/pre-step'(payload: { agent: Agent; messages: UserMessage[]; turn: number; step: number; signal: AbortSignal; modelSelection: Readonly<ModelSelection> }): ...
 
 // 2) 问人：结构化选项 + 结构化答案；不需要 tool call id
 ctx.userQuestions.ask({ questions: AskUserQuestionItem[], agent?: Agent, signal?: AbortSignal })
@@ -677,79 +713,61 @@ name: dsh-thesis
 | 工具名 | `run_code` 被 PTC 传输保留 | `tool name "run_code" is reserved ...` |
 | Loader entry `id` | 包含树内稳定唯一、非空 | 由 Loader entry 树裁决 |
 
-### 7.7 插件兼容性预检（peer 版本门）—— 最容易被忽略的一条装载规则
+### 7.7 插件兼容性预检（`engines.dsh` 优先）—— 最容易被忽略的一条装载规则
 
 `dsh-app-boot` 的 `preflight()`（由 `prepareProfileEntries()` 在装载前对**每一行**调用）
-只做一件事：把该行解析到某个 `package.json`（`manifestOf()`：裸包名沿
-`createRequire(parentURL).resolve.paths()` 逐级找 `<dir>/<bare>/package.json`；
-`file:` / 绝对路径则从解析出的真实文件向上找最近的 `package.json`），然后执行
-`evaluatePluginCompatibility(manifest, exemptions)`：
+把该行解析到某个 `package.json`，然后执行 `evaluatePluginCompatibility(manifest, exemptions)`：
 
-```ts
-// 逐字对齐 dsh-app-boot/lib/index.js 的 evaluatePluginCompatibility()
-for (const [name, range] of Object.entries(manifest.peerDependencies ?? {})) {
-  if (name !== '@deepseek-ai/dsh' && !name.startsWith('@deepseek-ai/dsh-')) continue   // 只查 dsh 系
-  const requirement = ['workspace:^', 'workspace:~', 'workspace:*'].includes(range)
-    ? runtimeVersion : range
-  if (!semver.satisfies(runtimeVersion, requirement, { includePrerelease: true })) peers[name] = range
-}
-// peers 非空 → 返回 issue；exempted === false 时该行被 disabled
-```
+1. **`engines.dsh` 存在时只按它判断**：`semver.satisfies(runtimeVersion, range, { includePrerelease: true })`；
+   拒绝记录的字段是 `requirements: { 'engines.dsh': range }`，`peerDependencies` 完全不参与。
+2. 没有 `engines.dsh` 才逐个检查 `@deepseek-ai/dsh` / `@deepseek-ai/dsh-*` 的 `peerDependencies`
+   （peers 里的 `workspace:^/~/*` 按当前运行期解释）。`@deepseek-ai/cordis`、`@deepseek-ai/schemastery`
+   不属于这条检查。
+3. `engines.dsh` 是空串、非法 range 或 `workspace:` → 判为不满足；`engines` 不是对象或 `engines.dsh`
+   不是字符串 → 清单畸形并被拒绝。
+4. **`peerDependenciesMeta.optional` 不豁免**；`includePrerelease: true` 让预发布版也参与匹配。
+5. 不满足时后果不是异常，而是**该行 `disabled` + 一行 stderr**：
+   `dsh: disabling profile plugin row "paper": Plugin <name>@<version> is incompatible with dsh <runtime>: requirements {...}`
+   —— 现场表现是「插件装了但完全没反应」。可用 `dsh plugin allow-version` 开精确版本豁免，但正解是修 range。
+6. 这条门不执行插件代码，也不跑 `--dump-config`：`--dump-config` 只组合配置树，旧 range 也能组合成功。
+   要观察它必须真的启动一次，或直接用宿主自己的函数判定（本仓库的 `scripts/lib/host-compat.ts`
+   就是这么做的，`npm run test:host-load` 会同时检查**本仓库 manifest** 与 **profile 里已安装的那一份**）。
 
-要点（都是踩过的坑）：
-
-- **运行期版本来自 `@deepseek-ai/dsh-app-boot` 自己的 `package.json`**
-  （`getDshRuntimeVersion()`），不是 `dsh` 的版本号，也不是插件的 `version`。
-- **只有 `@deepseek-ai/dsh` / `@deepseek-ai/dsh-*` 被检查**：`@deepseek-ai/cordis`、
-  `@deepseek-ai/schemastery` 写什么都不影响这条门（第一方插件的惯例是 dsh 系**精确锁版**
-  `"0.2.0-rc.2"`、cordis 用 `~4.0.4`；第三方插件无法与 dsh 同步发版，因此本项目用
-  `>=0.2.0-rc.2 <0.3.0-0` 这种带下界的 range）。
-- **`peerDependenciesMeta.optional` 不豁免**；`engines.dsh` 也不参与判定（只是声明）。
-- **`includePrerelease: true` 让 `<0.3.0` 也接受 `0.3.0-rc.1`**（预发布版排序在正式版之前），
-  要真正卡住小版本边界得写 `<0.3.0-0`。
-- 后果不是异常，而是**该行 `disabled` + 一行 stderr**：
-  `dsh: disabling profile plugin row "paper": Plugin <name>@<version> is incompatible with dsh <runtime>: peerDependencies {...}`
-  —— 现场表现是「插件装了但完全没反应」。可用 `dsh plugin allow-version` 给
-  `包名@版本` × `精确 dsh 版本` 开豁免（写进 profile 的 `compatibility.json`），
-  但正解是修 range。
-- **这条门不执行插件代码，也不跑 `--dump-config`**：`--dump-config` 只组合配置树，
-  旧 range 也能组合成功。要观察它必须真的启动一次，或者直接用上面的函数判定
-  （本仓库的 `scripts/lib/host-compat.ts` 就是这么做的，`npm run test:host-load`
-  会同时检查**本仓库 manifest** 与 **profile 里已安装的那一份**）。
+本仓库声明 `engines.dsh: "^0.4.0-rc.2"`：下界复制运行期版本并保留 `-rc.2`，`^0.4.0-rc.2` 覆盖 0.4.x、
+不跨 0.5.0。`@deepseek-ai/dsh-tools` 的 peer 仍声明为 `^0.4.0-rc.2`，但兼容性只由 `engines.dsh` 决定。
 
 ### 7.8 对着「桌面版」验证一次（asar 里的宿主）
 
 桌面版把 `@deepseek-ai/dsh*` 放在 `resources/app.asar/dsh/node_modules/` 里。普通 `node`
-看不见 asar 内的路径，`findDshInstall()` 会退回到 profile 里那份**旧**安装
-（本机就是 `~/.dsh/profiles/node_modules/@deepseek-ai/dsh`，版本停在 0.2.0-rc.2）——
-于是 `npm run test:host-load` 全绿，却根本没验证你正在用的那个版本。
+看不见 asar 内的路径，`findDshInstall()` 会退回到 profile 或 npx 缓存里的**旧**安装——
+于是 `npm run test:host-load` 可能全绿，却根本没验证你正在用的那个版本。
 
 用 Electron 自带的 Node 跑宿主校验，就能直接对着运行中的版本：
 
 ```powershell
 $env:ELECTRON_RUN_AS_NODE = '1'
-# 注意是 node_modules 根，不是 @deepseek-ai/dsh 这个包目录
-$env:DSH_NODE_MODULES = "$env:DSH_INSTALL_DIR\..\..\..\..\.."   # …/resources/app.asar/dsh/node_modules
+# DSH_INSTALL_DIR 指向 …/app.asar/dsh/node_modules/@deepseek-ai/dsh，
+# 上两级就是 node_modules 根；findDshInstall() 也会自动从这里探测。
+$env:DSH_NODE_MODULES = [System.IO.Path]::GetFullPath((Join-Path $env:DSH_INSTALL_DIR '..\..'))
 & $env:DSH_NODE_EXECUTABLE 'scripts\host-verify.ts'
 ```
 
-`DSH_INSTALL_DIR` 指向 `…\app.asar\dsh\node_modules\@deepseek-ai\dsh`，所以它上五级就是
-`…\app.asar\dsh`，其下的 `node_modules` 才是 `findDshInstall()` 要的 `node_modulesRoot`。
-
-实测（2026-11，dsh 0.2.2-rc.5，Electron 44 / Node 24.21）：
+实测（2026-12，dsh 0.4.0-rc.2，Electron 44.11.5 / Node 24.22.3）：
 
 | 检查 | 结果 |
 |---|---|
-| `manifest` 预检（宿主自己的 `evaluatePluginCompatibility`） | `dsh-thesis@2.2.1` 通过 |
+| `manifest` 预检（宿主自己的 `evaluatePluginCompatibility`） | `dsh-thesis@2.3.0` 通过（仓库与已安装副本都通过） |
 | `dsh --dump-config` 接受补丁层 | 通过 |
 | 插件未被引擎标记为加载失败 | 通过 |
 | `lib/index.js` ESM、无 `.ts` 导入、Config 校验 | 通过 |
 | 合计 | **13/13** |
+| 真实 cordis + `ctx.tools` + `NativeToolRegistry` 冒烟 | **23/23** |
 
-同一次升级里逐条核过 `dsh-fs-sandbox` 的实现仍是
-`writeText(target, content, expected, signal, sandboxPolicy)`（5 参未变），
-`dsh-sandbox-policy` 仍有 `resolve(request?)`，`dsh-tools` 仍导出 `defineTool`——
-所以 2.1.4 的沙箱修复在 0.2.2-rc.5 上依然成立。
+同一次升级里核过：`writeText(target, content, expected, signal, sandboxPolicy)` 的 5 参未变，
+`dsh-sandbox-policy` 仍有 `resolve(request?)`，`dsh-tools` 仍导出 `defineTool`。同时修掉了
+插件里几处落后于宿主契约的写法：`FsDirEntry` / `FsInfo` 用 `type`（不是 `isDirectory`），
+`FsWriteIntent` 用 `{ kind: 'createIfAbsent' }`，`ctx.shell` 用 `resolve()` → `execute()` →
+`result()`（0.4 没有 `run(command)`），`ctx.tools` 用 `getAll()` 与批次 `execute({ calls, signal })`。
 
 ---
 
@@ -762,10 +780,11 @@ $env:DSH_NODE_MODULES = "$env:DSH_INSTALL_DIR\..\..\..\..\.."   # …/resources/
 2. **"插件名允许字符"没有独立校验器**：`dsh plugin` 把包名交给 pnpm，加载时靠 Node 模块解析；唯一相近的显式规则是 7.6 的
    profile 名与命令名。检查过：`dsh/lib/plugin-Ddi42qoW.js`、`dsh/lib/bin.js`、`dsh-app-boot/lib/index.js`、
    `dsh-host-plugin-inventory/lib/types/*.d.ts`、`dsh-client-ui-settings-plugins/lib/client.js`。
-3. `ctx.fs` 的存在性检查与递归列举**确实不存在**（合约边界，非搜索遗漏）：抽象类成员即第 3 节列出的 13 个原语，
-   README.zh.md 亦明写"只有十三个原语""`listDir` 只列出一层"。
-4. **`agent/post-step` 不存在**：`dsh-agent` 事件表止于 `agent/turn-stopping`；对应观测点是 `step/end`。
-   检查过 `dsh-agent/lib/types/runtime-types.d.ts` 全文 419 行。
+3. `ctx.fs` 的 `exists()` 与递归列举**确实不存在**（合约边界，非搜索遗漏）；0.4 另有
+   `writeBytes`、`patchText`、`deleteFile`、`moveFile` 与基类默认拒绝的 `watch`，完整成员以第 3 节为准，
+   `listDir` 只列出一层。
+4. **`agent/post-step` 不存在**：`dsh-agent` 事件表没有它（回合相关事件包含 `agent/turn-stopping`、`agent/error`）；对应观测点是 `step/end`。
+   检查过 `dsh-agent/src/runtime-types.ts` 全文 501 行（0.4.0-rc.2 桌面包只附 `src`，没有 `.d.ts`）。
 5. `dsh plugin link` 子命令不存在（见 7.1）。
 6. `ToolOutputError` 构造签名 `.d.ts` 与 `.js` 不一致（见 2.3）。
 7. `defineTool` 的 `parameters` 在 README.zh.md 示例里长得像 JSON Schema，实际是 DSL 属性映射（见 2.1）。

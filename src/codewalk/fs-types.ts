@@ -22,7 +22,7 @@ export interface LearningFsInfo {
 
 /** 受保护的写入意图：仅当目标不存在时创建。 */
 export interface CreateIfAbsentIntent {
-  readonly createIfAbsent: true
+  readonly kind: 'createIfAbsent'
 }
 
 /** 引擎传给 `writeText` 的写入意图联合。 */

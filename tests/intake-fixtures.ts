@@ -64,28 +64,28 @@ export class FakeFs implements FileSystemLike {
     return { version: 1 }
   }
 
-  async stat(target: { displayPath: string }): Promise<{ isDirectory: boolean; size: number } | undefined> {
+  async stat(target: { displayPath: string }): Promise<{ type: 'file' | 'directory' | 'other'; size?: number } | undefined> {
     const key = this.key(target.displayPath)
-    if (this.files.has(key)) return { isDirectory: false, size: this.files.get(key)!.length }
+    if (this.files.has(key)) return { type: 'file', size: this.files.get(key)!.length }
     const prefix = `${key}/`
     for (const p of this.files.keys()) {
-      if (p.startsWith(prefix)) return { isDirectory: true, size: 0 }
+      if (p.startsWith(prefix)) return { type: 'directory', size: 0 }
     }
     return undefined
   }
 
-  async listDir(target: { displayPath: string }): Promise<Array<{ name: string; isDirectory: boolean }>> {
+  async listDir(target: { displayPath: string }): Promise<Array<{ name: string; type: 'file' | 'directory' | 'other' }>> {
     const key = this.key(target.displayPath)
-    const names = new Map<string, boolean>()
+    const names = new Map<string, 'file' | 'directory'>()
     const prefix = `${key}/`
     for (const p of this.files.keys()) {
       if (!p.startsWith(prefix)) continue
       const rest = p.slice(prefix.length)
       const [head, ...tail] = rest.split('/')
       if (head === undefined || head === '') continue
-      names.set(head, tail.length > 0 || names.get(head) === true)
+      names.set(head, tail.length > 0 ? 'directory' : (names.get(head) ?? 'file'))
     }
-    return [...names.entries()].map(([name, isDirectory]) => ({ name, isDirectory }))
+    return [...names.entries()].map(([name, type]) => ({ name, type }))
   }
 
   /** 测试辅助：当前工作区里的全部路径。 */

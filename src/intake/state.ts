@@ -304,8 +304,8 @@ export interface FileSystemLike {
   resolve(path: string, opts?: { cwd?: string; signal?: AbortSignal }): Promise<{ displayPath: string }>
   readText(target: { displayPath: string }, signal?: AbortSignal): Promise<string>
   writeText(target: { displayPath: string }, content: string, expected?: unknown, signal?: AbortSignal): Promise<unknown>
-  stat(target: { displayPath: string }, signal?: AbortSignal): Promise<{ isDirectory: boolean; size: number } | undefined>
-  listDir(target: { displayPath: string }, signal?: AbortSignal): Promise<Array<{ name: string; isDirectory: boolean }>>
+  stat(target: { displayPath: string }, signal?: AbortSignal): Promise<{ type: 'file' | 'directory' | 'other'; size?: number } | undefined>
+  listDir(target: { displayPath: string }, signal?: AbortSignal): Promise<Array<{ name: string; type: 'file' | 'directory' | 'other' }>>
 }
 
 /**
@@ -347,7 +347,7 @@ export function fsIo(fs: FileSystemLike, signal?: AbortSignal, rename?: (from: s
     },
     async exists(path) {
       const info = await fs.stat(await fs.resolve(path, { signal }))
-      return info !== undefined && !info.isDirectory
+      return info !== undefined && info.type === 'file'
     },
     async listDir(path) {
       try {

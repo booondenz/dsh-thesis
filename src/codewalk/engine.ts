@@ -173,7 +173,7 @@ export class AiLearningEngine {
     }
     const content = serializeState(state)
     try {
-      await this.fs.writeText(target, content, { createIfAbsent: true })
+      await this.fs.writeText(target, content, { kind: 'createIfAbsent' })
     } catch (error) {
       if (errorCode(error) === 'FS_NOT_OBSERVED') {
         throw new LearningError('STATE_EXISTS', `${cwd} 下已存在演练状态`)

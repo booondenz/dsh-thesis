@@ -1,4 +1,4 @@
-﻿/**
+/**
  * `src/codewalk/**` 测试夹具：内存文件系统 + 结构化的假 Cordis 上下文。
  *
  * 为什么需要假 ctx：本仓库的依赖里**没有** `@deepseek-ai/cordis` 的运行时包
@@ -60,7 +60,7 @@ export class FakeFileSystem implements StateFileSystem {
 
   async writeText(target: LearningFsTarget, content: string, expected?: LearningWriteIntent): Promise<void> {
     const key = this.key(target.targetKey as string)
-    if (expected !== undefined && 'createIfAbsent' in expected && this.files.has(key)) {
+    if (expected !== undefined && expected.kind === 'createIfAbsent' && this.files.has(key)) {
       const error = new Error('FS_NOT_OBSERVED') as Error & { code: string }
       error.code = 'FS_NOT_OBSERVED'
       throw error
@@ -135,16 +135,22 @@ export class FakeShell {
   aborted = false
   readonly calls: Array<{ command: string; workdir?: string; timeoutMs?: number; stdoutMaxBytes?: number }> = []
 
-  async run(spec: { command: string; workdir?: string; timeoutMs?: number; stdoutMaxBytes?: number }) {
+  resolve(spec: { command: string; workdir?: string; timeoutMs?: number; stdoutMaxBytes?: number; signal?: AbortSignal; sandboxPolicy?: unknown }) {
     this.calls.push(spec)
+    return { ...spec, workdir: spec.workdir ?? '/', timeoutMs: spec.timeoutMs ?? 0, onExpiry: 'kill', stdoutMaxBytes: spec.stdoutMaxBytes ?? 0 }
+  }
+
+  async execute(spec: unknown) {
     return {
-      exitCode: this.exitCode,
-      signal: null,
-      timedOut: this.timedOut,
-      aborted: this.aborted,
-      timeoutMs: spec.timeoutMs ?? 0,
-      stdout: { text: this.stdoutText, truncated: false },
-      stderr: { text: this.stderrText, truncated: false },
+      result: async () => ({
+        exitCode: this.exitCode,
+        signal: null,
+        timedOut: this.timedOut,
+        aborted: this.aborted,
+        timeoutMs: (spec as { timeoutMs?: number }).timeoutMs ?? 0,
+        stdout: { text: this.stdoutText, truncated: false },
+        stderr: { text: this.stderrText, truncated: false },
+      }),
     }
   }
 }

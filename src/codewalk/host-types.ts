@@ -35,7 +35,7 @@ export interface ShellRunResultShape {
   readonly stderr: CollectedOutputShape
 }
 
-/** 插件会设置的 shell 执行请求子集。 */
+/** 插件会设置的 shell 执行请求子集（`ctx.shell.resolve()` 接收的请求）。 */
 export interface ShellExecSpecShape {
   /** 完整命令行，如 "go build ./..."。 */
   readonly command: string
@@ -47,9 +47,15 @@ export interface ShellExecSpecShape {
   readonly sandboxPolicy?: unknown
 }
 
+/** `ctx.shell.execute()` 返回的执行句柄；前台调用只取 `result()`。 */
+export interface ShellExecutionShape {
+  result(): Promise<ShellRunResultShape>
+}
+
 /** shell 接缝（`ctx.shell`）；每个宿主由一个 bash provider 提供。 */
 export interface ShellServiceShape {
-  run(spec: ShellExecSpecShape): Promise<ShellRunResultShape>
+  resolve(request: ShellExecSpecShape): unknown
+  execute(spec: unknown): Promise<ShellExecutionShape>
 }
 
 /** 命令被调用时所针对的接收 agent 切片。 */

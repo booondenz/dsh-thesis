@@ -2,9 +2,9 @@
  * 宿主（DSH）安装探测 + **真实**插件兼容性预检。
  *
  * 为什么需要这个模块：DSH 在装载 profile 前会跑一次「兼容性预检」
- * （`dsh-app-boot` 的 `evaluatePluginCompatibility`）：遍历插件 manifest 里形如
- * `@deepseek-ai/dsh*` 的 `peerDependencies`，要求运行期版本满足该 range，否则
- * 把插件行标成 `disabled` 并打印
+ * （`dsh-app-boot` 的 `evaluatePluginCompatibility`）：先看 manifest 的
+ * `engines.dsh`；没有它时才遍历形如 `@deepseek-ai/dsh*` 的 `peerDependencies`。
+ * 要求不被运行期版本满足时，把插件行标成 `disabled` 并打印
  * `dsh: disabling profile plugin row "paper": Plugin dsh-thesis@1.0.0 is incompatible with dsh <版本>`。
  * 本仓库曾声明 `@deepseek-ai/dsh-tools: ^0.1.0`，在 dsh 0.2.0-rc.2 上正好命中这条规则，
  * 表现是「装了但没反应」——插件被静默停用。
@@ -37,6 +37,14 @@ export function findDshInstall() {
   if (explicitBin !== undefined && explicitBin !== '') {
     // <root>/@deepseek-ai/dsh/lib/bin.js → <root>
     candidates.push(join(explicitBin, '..', '..', '..', '..'))
+  }
+
+  // 桌面版把宿主装在 app.asar 内。只有用 Electron 自带 Node 运行时
+  // （ELECTRON_RUN_AS_NODE=1）启动本脚本时，存在性探测才读得到这些路径。
+  const installDir = process.env.DSH_INSTALL_DIR?.trim()
+  if (installDir !== undefined && installDir !== '') {
+    // <root>/@deepseek-ai/dsh → <root>/node_modules
+    candidates.push(join(installDir, '..', '..'))
   }
 
   const home = process.env.DSH_HOME?.trim()
@@ -96,7 +104,7 @@ export async function loadHostCompatibility(install) {
     evaluate: module.evaluatePluginCompatibility,
     describe: typeof module.pluginCompatibilityWarning === 'function'
       ? module.pluginCompatibilityWarning
-      : issue => `Plugin ${issue.name}@${issue.version} is incompatible with dsh ${issue.runtimeVersion}: peerDependencies ${JSON.stringify(issue.peers)}`,
+      : issue => `Plugin ${issue.name}@${issue.version} is incompatible with dsh ${issue.runtimeVersion}: requirements ${JSON.stringify(issue.requirements)}`,
   }
 }
 

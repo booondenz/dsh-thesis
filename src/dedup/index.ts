@@ -101,7 +101,7 @@ async function readDirFiles(
   for (const entry of sorted) {
     if (entry.name.startsWith('.')) continue
     const rel = `${relDir}/${entry.name}`
-    if (entry.isDirectory) {
+    if (entry.type === 'directory') {
       const nested = await readDirFiles(fs, root, rel, signal)
       for (const file of nested) files.push(file)
       continue
@@ -114,7 +114,7 @@ async function readDirFiles(
   return files
 }
 
-async function listDirSafe(fs: FileSystem, abs: string, signal?: AbortSignal): Promise<{ name: string; isDirectory: boolean }[]> {
+async function listDirSafe(fs: FileSystem, abs: string, signal?: AbortSignal): Promise<Array<{ name: string; type: 'file' | 'directory' | 'other' }>> {
   try {
     return await fs.listDir(await fs.resolve(abs, { signal }), signal)
   } catch {

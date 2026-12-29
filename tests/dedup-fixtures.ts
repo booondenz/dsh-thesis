@@ -3,7 +3,7 @@
  *
  * 行为约定（与仓库内既有 fake-fs 一致）：
  * - `readText` 文件缺失即抛错（带 code=ENOENT）；
- * - `listDir` 目录缺失即抛错，存在返回直接子项（目录项 isDirectory=true）；
+ * - `listDir` 目录缺失即抛错，存在返回直接子项（目录项 type='directory'）；
  * - `writeText` 自动「创建」父目录（内存实现天然如此）。
  */
 
@@ -70,7 +70,7 @@ export class FakeFs implements FileSystem {
       const name = rest.split(nodePath.sep)[0]!
       if (seen.has(name)) continue
       seen.add(name)
-      entries.push({ name, isDirectory: rest.includes(nodePath.sep) })
+      entries.push({ name, type: rest.includes(nodePath.sep) ? 'directory' : 'file' })
     }
     if (!found && !this.files.has(dir)) {
       const err = new Error(`ENOENT: ${dir}`) as Error & { code?: string }

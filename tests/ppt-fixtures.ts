@@ -72,7 +72,7 @@ export class FakeFs implements FileSystem {
       const name = rest.split(nodePath.sep)[0]!
       if (!seen.has(name)) {
         seen.add(name)
-        entries.push({ name, isDirectory: false })
+        entries.push({ name, type: 'file' })
       }
     }
     if (!found && !this.files.has(dir)) {
@@ -85,7 +85,7 @@ export class FakeFs implements FileSystem {
 
   async stat(target: FsTarget, _signal?: AbortSignal): Promise<FsInfo | undefined> {
     if (!this.files.has(this.key(target.displayPath))) return undefined
-    return { isDirectory: false, size: 1 }
+    return { type: 'file', size: 1 }
   }
 }
 

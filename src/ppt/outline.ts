@@ -853,7 +853,7 @@ export async function loadOutlineInputs(fs: FileSystem, root: string, signal?: A
     try {
       const entries = await fs.listDir(await fs.resolve(dir, { signal }), signal)
       for (const entry of entries) {
-        if (entry.isDirectory || !entry.name.endsWith('.md')) continue
+        if (entry.type !== 'file' || !entry.name.endsWith('.md')) continue
         const text = await readOptional(fs, nodePath.join(dir, entry.name), signal)
         if (text !== undefined) chapterFiles.push({ name: entry.name, text })
       }

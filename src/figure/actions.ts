@@ -172,7 +172,7 @@ async function resolveImage(
   for (const candidate of candidates) {
     try {
       const info = await fs.stat(await fs.resolve(candidate, { signal }), signal)
-      if (info !== undefined && !info.isDirectory) return candidate
+      if (info !== undefined && info.type === 'file') return candidate
     } catch {
       // 探测失败按「不存在」处理：这里只用于生成检查清单，不写任何东西。
     }

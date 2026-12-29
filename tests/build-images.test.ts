@@ -30,12 +30,12 @@ const realFs = {
   },
   async listDir(target: { displayPath: string }) {
     const entries = await readdir(target.displayPath, { withFileTypes: true })
-    return entries.map(entry => ({ name: entry.name, isDirectory: entry.isDirectory() }))
+    return entries.map(entry => ({ name: entry.name, type: entry.isDirectory() ? 'directory' : entry.isFile() ? 'file' : 'other' }))
   },
   async stat(target: { displayPath: string }) {
     try {
       const info = await stat(target.displayPath)
-      return { isDirectory: info.isDirectory(), size: info.size, version: info.mtimeMs }
+      return { type: info.isDirectory() ? 'directory' : info.isFile() ? 'file' : 'other', size: info.size, version: info.mtimeMs }
     } catch {
       return undefined
     }

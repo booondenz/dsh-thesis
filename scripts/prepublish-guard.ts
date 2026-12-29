@@ -11,9 +11,10 @@
  * 3. **验收没过**：`npm run verify` 必须全绿（构建 + 类型 + 单测 + 审计 + 端到端）。
  * 4. **包名对不上**：`cordis.patch.yml` 里的 `name:` 必须等于 `package.json` 的 `name`，
  *    否则用户装完，插件行解析不到，表现是"装了但没反应"。
- * 5. **peer 版本被宿主判为不兼容**：DSH 装载前会拿 `dsh-app-boot` 的
- *    `evaluatePluginCompatibility` 检查 manifest 里 `@deepseek-ai/dsh*` 的 peer range，
- *    不满足就把插件行标成 disabled —— 同样表现成"装了但没反应"。本仓库真的踩过：
+ * 5. **DSH 版本要求与宿主不兼容**：DSH 装载前会拿 `dsh-app-boot` 的
+ *    `evaluatePluginCompatibility` 检查 manifest 的 `engines.dsh`（没有时才查
+ *    `@deepseek-ai/dsh*` 的 peer range），不满足就把插件行标成 disabled —— 同样表现成
+ *    "装了但没反应"。本仓库真的踩过：
  *    声明 `@deepseek-ai/dsh-tools: ^0.1.0` 在 dsh 0.2.0-rc.2 上被静默停用。
  *    这里用宿主自己的函数判断（不是复刻规则），发布前必须过。
  * 6. **npm 上包名已被他人占用**：**只警告不阻断**——占位包可能永远不会发实现，

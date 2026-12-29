@@ -2,19 +2,23 @@
 
 ## 装了但没反应 / 工具看不见
 
-宿主在装载前会校验 `package.json` 里 `@deepseek-ai/dsh*` 的 `peerDependencies`，
-**不满足就把这一行静默 `disabled`**（stderr 只有一句 `dsh: disabling profile plugin row …`）。
-本插件声明：
+宿主在装载前会先看 manifest 的 `engines.dsh`；有它时**只**按它判断（没有时才检查
+`@deepseek-ai/dsh*` 的 `peerDependencies`）。**不满足就把这一行静默 `disabled`**
+（stderr 只有一句 `dsh: disabling profile plugin row …`）。本插件 2.3.0 声明：
 
 ```
-@deepseek-ai/dsh-tools: >=0.2.0-rc.2 <0.3.0-0
+engines.dsh: ^0.4.0-rc.2
 ```
 
 排查顺序：
 
-1. 确认 dsh 版本：`dsh --version`。跨小版本（0.3+）时这条 range 就要放宽，不能硬装。
+1. 确认 dsh 版本：插件的 `engines.dsh` 下界就是实测运行期（当前 0.4.0-rc.2）；宿主版本更旧时请升级
+   DSH，或安装对应旧版插件（2.2.x 面向 0.2.x），不要靠版本豁免硬装。
 2. 跑 `npm run test:host-load`：它用**宿主自己的预检函数**判断真实副本会不会被停用。
-3. 跑 `npm run test:host`：真实 cordis 装配 + 真实工具注册表。
+   桌面版要用 Electron 自带 Node 跑（见 `docs/host-api.md` §7.8），否则普通 `node` 看不到 asar，
+   会退回 npx 缓存里的旧宿主。
+3. 跑 `npm run test:host`：真实 cordis 装配 + 真实工具注册表；需要 DSH 0.4 的依赖农场，
+   可用 `DSH_FARM` 指向其 `@deepseek-ai` 目录。
 4. 装了插件管理器却报 `installation rejected`：多半是旧版本缓存。`dsh plugin add dsh-thesis@<确切版本>` 钉住版本，
    或 `pnpm cache delete dsh-thesis` 后再装。
 

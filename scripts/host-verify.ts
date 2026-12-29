@@ -94,11 +94,12 @@ if (install === undefined) {
   check(`本仓库 manifest 通过预检（dsh ${host.runtimeVersion} × ${manifest.name}@${manifest.version}）`, compatible,
     compatible
       ? peerSummary()
-      : `${JSON.stringify(issue.peers)} —— 插件会被引擎 disabled；把 peerDependencies 改成能被 ${issue.runtimeVersion} 满足的 range`)
+      : `${JSON.stringify(issue.requirements)} —— 插件会被引擎 disabled；把 engines.dsh（或回退的 peerDependencies）改成能被 ${issue.runtimeVersion} 满足的 range`)
 
   // 已安装副本：宿主的 preflight 读的是它，而不是本仓库。
   const userHome = process.env.DSH_HOME?.trim() || join(process.env.USERPROFILE ?? '', '.dsh')
-  const profileDir = join(userHome, 'profiles', 'web')
+  const profileName = process.env.DSH_PROFILE?.trim() || 'web'
+  const profileDir = process.env.DSH_PROFILE_DIR?.trim() || join(userHome, 'profiles', profileName)
   const installedManifestPath = resolveInstalledManifest(manifest.name, profileDir)
   if (installedManifestPath === undefined) {
     skip('已安装副本通过预检', `${profileDir} 下没有 ${manifest.name}（本仓库未装进该 profile）`)
@@ -106,10 +107,10 @@ if (install === undefined) {
     const installed = JSON.parse(readFileSync(installedManifestPath, 'utf8'))
     const installedIssue = host.evaluate(installed, {})
     const installedOk = installedIssue === undefined || installedIssue.exempted === true
-    check('已安装副本通过预检（宿主 preflight 读的就是这一份）', installedOk,
-      installedOk
-        ? `${installedManifestPath}（${installed.name}@${installed.version}，${dshPeers(installed).map(([n, r]) => `${n}@${r}`).join(' ')}）`
-        : `${installedManifestPath} 仍是旧 range ${JSON.stringify(installedIssue.peers)} —— 重新安装或重新 link 后再启动 dsh`)
+      check('已安装副本通过预检（宿主 preflight 读的就是这一份）', installedOk,
+        installedOk
+          ? `${installedManifestPath}（${installed.name}@${installed.version}，${dshPeers(installed).map(([n, r]) => `${n}@${r}`).join(' ')}）`
+          : `${installedManifestPath} 仍不兼容 ${JSON.stringify(installedIssue.requirements)} —— 重新安装或重新 link 后再启动 dsh`)
   }
 }
 

@@ -1,6 +1,6 @@
 {
   "name": "dsh-thesis",
-  "version": "2.2.2",
+  "version": "2.3.0",
   "description": "论文与答辩全流程助手（DeepSeek Harness 插件）：材料摄取 → 逐题追问 → 文献检索 → 逐章写作与评审 → 原创性自查与合规 → Word/答辩幻灯生产，全流程留痕，并跨会话记住学校规范与导师要求。",
   "type": "module",
   "main": "lib/index.js",
@@ -68,13 +68,13 @@
     "prepublishOnly": "node scripts/prepublish-guard.ts"
   },
   "engines": {
-    "node": ">=22.16",
-    "dsh": ">=0.2.0-rc.2 <0.3.0-0"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": "^0.4.0-rc.2"
   },
   "peerDependencies": {
     "@deepseek-ai/schemastery": "^3.18.2",
-    "@deepseek-ai/cordis": "^4.0.2",
-    "@deepseek-ai/dsh-tools": ">=0.2.0-rc.2 <0.3.0-0"
+    "@deepseek-ai/cordis": "^4.3.0",
+    "@deepseek-ai/dsh-tools": "^0.4.0-rc.2"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {

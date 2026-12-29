@@ -53,14 +53,15 @@ export async function runMilestoneGate(
   if (milestone.status === 'failed') engine.retryMilestone(state, milestone.id)
   const command = [...gate.build]
   const started = Date.now()
-  const result = await shell.run({
+  const execution = await shell.execute(shell.resolve({
     command: command.join(' '),
     workdir: cwd,
     timeoutMs: GATE_TIMEOUT_MS,
     stdoutMaxBytes: engine.config.maxCapturedOutput,
     signal,
     sandboxPolicy: resolveSandboxPolicy(ctx, session),
-  })
+  }))
+  const result = await execution.result()
   const durationMs = Date.now() - started
   const interrupted = result.timedOut || result.aborted
   const exitCode = interrupted ? 1 : (result.exitCode ?? 1)

@@ -90,13 +90,17 @@ declare module '@deepseek-ai/dsh-fs' {
 
   export interface FsDirEntry {
     readonly name: string
-    readonly isDirectory: boolean
+    readonly type: 'file' | 'directory' | 'other'
+    /** 宿主会提供已解析子目标；插件只按名字与 type 读取，类型面不强制。 */
+    readonly target?: FsTarget
+    readonly version?: unknown
+    readonly size?: number
   }
 
   export interface FsInfo {
-    readonly isDirectory: boolean
-    readonly size: number
     readonly version?: unknown
+    readonly type: 'file' | 'directory' | 'other'
+    readonly size?: number
   }
 
   export interface FileSystem {

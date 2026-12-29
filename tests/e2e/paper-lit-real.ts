@@ -31,7 +31,7 @@ const realFs = {
   },
   async listDir(target) {
     const entries = await readdir(target.displayPath, { withFileTypes: true })
-    return entries.map(e => ({ name: e.name, isDirectory: e.isDirectory() }))
+    return entries.map(e => ({ name: e.name, type: e.isDirectory() ? 'directory' : e.isFile() ? 'file' : 'other' }))
   },
   async stat(target) {
     throw new Error('not needed')

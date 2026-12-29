@@ -80,8 +80,8 @@ function runnerSource() {
   return String.raw`
 import assert from 'node:assert/strict'
 import { Context } from '@deepseek-ai/cordis'
-import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
+import * as NativeToolRegistryPlugin from '@deepseek-ai/dsh-tool-registry-native'
 import * as paper from './lib/index.js'
 
 const checks = []
@@ -102,8 +102,11 @@ const fakeFs = {
 
 const ctx = new Context()
 ctx.provide('fs', fakeFs)
-await ctx.plugin(SystemPrompt)
+// 本插件不注册工具 guidance，也不需要组装系统提示词；ToolsService 只要求
+// systemPrompt 提供 tools() 注册入口。用最小替身避免拉起整条投影链。
+ctx.provide('systemPrompt', { tools: () => () => {} })
 await ctx.plugin(ToolRuntime)
+await ctx.plugin(NativeToolRegistryPlugin)
 
 const config = { memoryPath: ':memory:', codeWalkthrough: { stateDir: '.paper' } }
 await ctx.plugin(paper, config)
@@ -114,25 +117,25 @@ check('inject 声明 tools/fs', Array.isArray(paper.inject) && paper.inject.leng
 check('导出 Config schema', typeof paper.Config === 'function' || typeof paper.Config === 'object')
 check('宿主 defineTool 已生效（生产同源）', (await import('./lib/shared/define-tool.js')).usingHostDefineTool === true)
 
-// 2) 真实注册表接受了我们的工具定义
-const schemas = ctx.tools.schemas()
-const names = schemas.map(schema => schema.name).sort()
+// 2) 真实注册表接受了我们的工具定义（0.3 起用 getAll() 读取根注册表条目）
+const definitions = ctx.tools.getAll()
+const names = definitions.map(definition => definition.name).sort()
 const expected = [
   'thesis_ingest', 'thesis_intake', 'thesis_init', 'thesis_progress', 'thesis_decide',
-  'thesis_lit_search', 'thesis_lit_save', 'thesis_lit_note',
+  'thesis_lit_search', 'thesis_lit_save', 'thesis_lit_note', 'thesis_lit_verify', 'thesis_lit_import',
   'thesis_review', 'thesis_check', 'thesis_build', 'thesis_stylecheck',
-  'thesis_originality', 'thesis_defense', 'thesis_slides',
+  'thesis_originality', 'thesis_figure', 'thesis_defense', 'thesis_slides',
   'defense_code_status', 'defense_code_next', 'defense_code_update',
   'fact_search', 'fact_remember', 'fact_context',
 ].sort()
-check('注册工具数 = 21', names.length === 21, 'got ' + names.length + ': ' + names.join(','))
+check('注册工具数 = 24', names.length === 24, 'got ' + names.length + ': ' + names.join(','))
 const missing = expected.filter(name => !names.includes(name))
 check('工具名集合与契约一致', missing.length === 0, missing.length ? '缺少 ' + missing.join(',') : 'ok')
 const extra = names.filter(name => !expected.includes(name))
 check('没有多余工具', extra.length === 0, extra.join(','))
 
 // 3) 参数 schema 真的落到了宿主形态（要求根级 object + required 数组）
-const progressSchema = schemas.find(schema => schema.name === 'thesis_progress')
+const progressSchema = definitions.find(definition => definition.name === 'thesis_progress')
 const parameters = progressSchema?.parameters ?? {}
 check('thesis_progress 参数被编译为 JSON Schema', parameters.type === 'object' && Array.isArray(parameters.required), JSON.stringify(parameters.required))
 check('thesis_progress 必填 action', Array.isArray(parameters.required) && parameters.required.includes('action'))
@@ -144,29 +147,29 @@ check('ctx.paperCodeWalkthrough 已注册', ctx.get('paperCodeWalkthrough') !== 
 
 // 6) 真实执行一个工具（跨会话事实：不依赖会话 cwd）
 const signal = new AbortController().signal
-const remember = await ctx.tools.execute({
-  signal, callId: 'smoke-remember', name: 'fact_remember',
-  arguments: { key: 'smoke.check.value', value: 'life-is-short' },
-})
+let callSeq = 0
+async function runTool(name, args) {
+  const batch = await ctx.tools.execute({
+    signal,
+    calls: [{ type: 'tool-call', id: 'smoke-' + (++callSeq), name, arguments: JSON.stringify(args) }],
+  })
+  const settled = batch.results[0]?.result
+  if (settled === undefined) throw new Error('no result for ' + name)
+  return settled
+}
+const remember = await runTool('fact_remember', { key: 'smoke.check.value', value: 'life-is-short' })
 check('fact_remember 执行成功', remember.isError === false, JSON.stringify(remember.content ?? remember).slice(0, 200))
 
-const search = await ctx.tools.execute({
-  signal, callId: 'smoke-search', name: 'fact_search',
-  arguments: { query: 'life-is-short' },
-})
+const search = await runTool('fact_search', { query: 'life-is-short' })
 const rendered = (search.content ?? []).filter(block => block.type === 'text').map(block => block.text).join('')
 check('fact_search 能读回刚写入的值', rendered.includes('smoke.check.value = life-is-short'), rendered.slice(0, 200))
 
 // 7) 参数校验由宿主把关：缺必填参数必须报错而不是静默执行
-const bad = await ctx.tools.execute({
-  signal, callId: 'smoke-bad', name: 'thesis_progress', arguments: {},
-})
+const bad = await runTool('thesis_progress', {})
 check('缺必填参数被宿主拒绝（INVALID_ARGS）', bad.isError === true, JSON.stringify(bad.content ?? bad).slice(0, 200))
 
 // 7b) 空 query 的事实检索必须被我们自己的逻辑拒绝（语义边界，宿主 schema 管不到）
-const emptyQuery = await ctx.tools.execute({
-  signal, callId: 'smoke-empty', name: 'fact_search', arguments: { query: '' },
-})
+const emptyQuery = await runTool('fact_search', { query: '' })
 check('空 query 的 fact_search 被拒绝（不返回整张表）', emptyQuery.isError === true,
   JSON.stringify(emptyQuery.content ?? emptyQuery).slice(0, 160))
 
@@ -183,10 +186,10 @@ const enterNext = async () => ({ kind: 'enter', messages: [] })
 const gateMessages = await ctx.waterfall('agent/pre-step', {
   agent: undefined, messages: [userMessage('帮我写第三章')], turn: 1, step: 1, signal,
 }, enterNext)
-const injected = (gateMessages?.messages ?? []).filter(m => m.source?.plugin === 'dsh-thesis')
+const injected = (gateMessages?.messages ?? []).filter(m => m.source?.kind === 'plugin:dsh-thesis')
 check('写作意图触发闸门并注入插件消息', injected.length === 1, 'injected=' + injected.length)
 check('注入消息来自 dsh-thesis、form=instructions 且不带 sections（sections 只属于 snapshot）',
-  injected[0]?.source?.plugin === 'dsh-thesis' && injected[0]?.source?.form === 'instructions' && injected[0]?.source?.sections === undefined,
+  injected[0]?.source?.kind === 'plugin:dsh-thesis' && injected[0]?.source?.form === 'instructions' && injected[0]?.source?.sections === undefined,
   JSON.stringify(injected[0]?.source ?? null))
 const injectedText = (injected[0]?.content ?? []).map(b => b.text ?? '').join('')
 check('注入指令要求先追问（含 thesis_intake）', /thesis_intake/.test(injectedText) && /追问|问清/.test(injectedText),
@@ -196,13 +199,13 @@ const bypassed = await ctx.waterfall('agent/pre-step', {
   agent: undefined, messages: [userMessage('帮我写第三章，直接写')], turn: 1, step: 1, signal,
 }, enterNext)
 check('用户说「直接写」时闸门放行（有终止条件）',
-  (bypassed?.messages ?? []).filter(m => m.source?.plugin === 'dsh-thesis').length === 0)
+  (bypassed?.messages ?? []).filter(m => m.source?.kind === 'plugin:dsh-thesis').length === 0)
 
 const unrelated = await ctx.waterfall('agent/pre-step', {
   agent: undefined, messages: [userMessage('帮我看看这个报错是什么意思')], turn: 1, step: 1, signal,
 }, enterNext)
 check('无关消息不注入（闸门安静）',
-  (unrelated?.messages ?? []).filter(m => m.source?.plugin === 'dsh-thesis').length === 0)
+  (unrelated?.messages ?? []).filter(m => m.source?.kind === 'plugin:dsh-thesis').length === 0)
 
 // 7d) 意图规格闸门：工作区不可读时**不得**注入「先立规格」指令。
 // 注意要按 message id 对比下游基线——写作意图闸门对同一句话本来就会注入一条，
@@ -213,7 +216,7 @@ const specGate = await ctx.waterfall('agent/pre-step', {
   messages: [userMessage('帮我写第三章')], turn: 1, step: 1, signal,
 }, enterNext)
 const specInjected = (specGate?.messages ?? []).filter(m =>
-  m.source?.plugin === 'dsh-thesis' &&
+  m.source?.kind === 'plugin:dsh-thesis' &&
   (m.content ?? []).some(block => String(block.text ?? '').includes('意图规格闸门')))
 check('工作区不可读时意图规格闸门不介入（宁漏勿错）', specInjected.length === 0,
   'intakeInjected=' + specInjected.length)
@@ -221,7 +224,7 @@ check('工作区不可读时意图规格闸门不介入（宁漏勿错）', spec
 // 8) 卸载：plugin fiber 销毁后工具应被注销（disposer 生效）
 await ctx.fiber?.dispose?.()
 let afterDispose = -1
-try { afterDispose = ctx.tools.schemas().length } catch { afterDispose = 0 }
+try { afterDispose = ctx.tools.getAll().length } catch { afterDispose = 0 }
 check('卸载后工具已注销（fiber 释放）', afterDispose === 0, 'got ' + afterDispose)
 
 const failed = checks.filter(item => !item.ok)
